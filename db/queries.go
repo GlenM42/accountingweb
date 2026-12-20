@@ -6,19 +6,24 @@ import (
 	"time"
 
 	"accountingweb/models"
+
+	"github.com/jackc/pgx/v5"
 )
 
-func InsertTransaction(ctx context.Context, ownerID, debitAccountID, creditAccountID int, date string, descCT, descIV, amountCT, amountIV []byte) error {
-	_, err := Pool.Exec(ctx, `
+// InsertTransaction inserts a transaction row inside tx and returns its id.
+func InsertTransaction(ctx context.Context, tx pgx.Tx, ownerID, debitAccountID, creditAccountID int, date string, descCT, descIV, amountCT, amountIV []byte) (int, error) {
+	var id int
+	err := tx.QueryRow(ctx, `
 		INSERT INTO transactions
 			(owner_id, debit_account_id, credit_account_id, transaction_date,
 			 description_ct, description_iv, amount_ct, amount_iv)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-	`, ownerID, debitAccountID, creditAccountID, date, descCT, descIV, amountCT, amountIV)
+		RETURNING id
+	`, ownerID, debitAccountID, creditAccountID, date, descCT, descIV, amountCT, amountIV).Scan(&id)
 	if err != nil {
-		return fmt.Errorf("insert transaction: %w", err)
+		return 0, fmt.Errorf("insert transaction: %w", err)
 	}
-	return nil
+	return id, nil
 }
 
 func GetEarliestTransactionDate(ctx context.Context, userID int) (time.Time, bool, error) {
@@ -152,23 +157,37 @@ func GetAccountsByType(ctx context.Context, userID int, accountType string) ([]m
 	return accounts, nil
 }
 
-func GetAccountByID(ctx context.Context, userID, accountID int) (*models.Account, error) {
-	row := Pool.QueryRow(ctx, `
+// LockAccountsForUpdate loads the given accounts owned by userID and locks their
+// rows until tx ends, so concurrent balance updates cannot overwrite each other.
+// Rows are locked in id order to avoid deadlocks. Accounts the user does not
+// own are silently absent from the result.
+func LockAccountsForUpdate(ctx context.Context, tx pgx.Tx, userID int, accountIDs []int) ([]models.Account, error) {
+	rows, err := tx.Query(ctx, `
 		SELECT a.id, a.name, a.account_type, a.debit_or_credit, a.balance_ct, a.balance_iv
 		FROM accounts a
 		JOIN account_users au ON au.account_id = a.id
-		WHERE a.id = $1 AND au.user_id = $2
-	`, accountID, userID)
-
-	var a models.Account
-	if err := row.Scan(&a.ID, &a.Name, &a.AccountType, &a.DebitOrCredit, &a.BalanceCT, &a.BalanceIV); err != nil {
-		return nil, fmt.Errorf("get account %d: %w", accountID, err)
+		WHERE au.user_id = $1 AND a.id = ANY($2)
+		ORDER BY a.id
+		FOR UPDATE OF a
+	`, userID, accountIDs)
+	if err != nil {
+		return nil, fmt.Errorf("lock accounts: %w", err)
 	}
-	return &a, nil
+	defer rows.Close()
+
+	var accounts []models.Account
+	for rows.Next() {
+		var a models.Account
+		if err := rows.Scan(&a.ID, &a.Name, &a.AccountType, &a.DebitOrCredit, &a.BalanceCT, &a.BalanceIV); err != nil {
+			return nil, fmt.Errorf("scan account: %w", err)
+		}
+		accounts = append(accounts, a)
+	}
+	return accounts, rows.Err()
 }
 
-func UpdateAccountBalance(ctx context.Context, accountID int, balanceCT, balanceIV []byte) error {
-	_, err := Pool.Exec(ctx,
+func UpdateAccountBalance(ctx context.Context, tx pgx.Tx, accountID int, balanceCT, balanceIV []byte) error {
+	_, err := tx.Exec(ctx,
 		"UPDATE accounts SET balance_ct = $1, balance_iv = $2 WHERE id = $3",
 		balanceCT, balanceIV, accountID,
 	)
