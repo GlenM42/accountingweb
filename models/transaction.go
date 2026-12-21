@@ -14,7 +14,9 @@ type IncomeStatementRow struct {
 type Transaction struct {
 	ID              int
 	TransactionDate time.Time
+	DebitAccountID  int // populated by QueryTransactions only
 	DebitAccount    string
+	CreditAccountID int // populated by QueryTransactions only
 	CreditAccount   string
 	DescriptionCT   []byte
 	DescriptionIV   []byte

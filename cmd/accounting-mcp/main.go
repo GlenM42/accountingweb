@@ -1,7 +1,6 @@
 // Command accounting-mcp is a local MCP server (stdio transport) that lets an
-// AI assistant record transactions. By design it exposes NO way to read
-// balances, amounts or descriptions: only account names and an append-only
-// "add transaction" tool.
+// AI assistant record transactions and look up recent history. By design it
+// exposes NO way to read account balances.
 //
 // Credentials are read from the macOS login keychain, never from flags, env
 // files or the MCP config, so the assistant driving this server never sees
@@ -157,11 +156,67 @@ func addTransaction(ctx context.Context, _ *mcp.CallToolRequest, in addTransacti
 	return nil, addTransactionOut{TransactionID: id}, nil
 }
 
+type listTransactionsIn struct {
+	DateFrom  string   `json:"date_from,omitempty" jsonschema:"earliest date to include, YYYY-MM-DD"`
+	DateTo    string   `json:"date_to,omitempty" jsonschema:"latest date to include, YYYY-MM-DD"`
+	AccountID int      `json:"account_id,omitempty" jsonschema:"only transactions that debit or credit this account id, from list_accounts"`
+	Search    string   `json:"search,omitempty" jsonschema:"case-insensitive text to find in the description"`
+	MinAmount *float64 `json:"min_amount,omitempty" jsonschema:"smallest amount to include"`
+	MaxAmount *float64 `json:"max_amount,omitempty" jsonschema:"largest amount to include"`
+	Limit     int      `json:"limit,omitempty" jsonschema:"maximum results, 1-100; default 100"`
+}
+
+type transactionInfo struct {
+	ID              int    `json:"id"`
+	Date            string `json:"date"`
+	DebitAccountID  int    `json:"debit_account_id"`
+	DebitAccount    string `json:"debit_account"`
+	CreditAccountID int    `json:"credit_account_id"`
+	CreditAccount   string `json:"credit_account"`
+	Description     string `json:"description"`
+	Amount          string `json:"amount"`
+}
+
+type listTransactionsOut struct {
+	Transactions []transactionInfo `json:"transactions"`
+	More         bool              `json:"more" jsonschema:"true if more transactions match beyond the limit; narrow the filters to see them"`
+}
+
+func listTransactions(ctx context.Context, _ *mcp.CallToolRequest, in listTransactionsIn) (*mcp.CallToolResult, listTransactionsOut, error) {
+	s, err := getSession(ctx)
+	if err != nil {
+		return nil, listTransactionsOut{}, err
+	}
+	entries, more, err := ledger.ListTransactions(ctx, s.UserID, s.DEK, ledger.HistoryFilter{
+		DateFrom:  in.DateFrom,
+		DateTo:    in.DateTo,
+		AccountID: in.AccountID,
+		Search:    in.Search,
+		MinAmount: in.MinAmount,
+		MaxAmount: in.MaxAmount,
+		Limit:     in.Limit,
+	})
+	if errors.Is(err, ledger.ErrInvalidFilter) {
+		return nil, listTransactionsOut{}, err
+	}
+	if err != nil {
+		logger.Printf("list transactions: %v", err)
+		return nil, listTransactionsOut{}, errors.New("failed to load transactions")
+	}
+
+	out := listTransactionsOut{Transactions: []transactionInfo{}, More: more}
+	for _, e := range entries {
+		out.Transactions = append(out.Transactions, transactionInfo(e))
+	}
+	return nil, out, nil
+}
+
 func main() {
 	server := mcp.NewServer(&mcp.Implementation{Name: "accounting", Version: "0.1.0"}, &mcp.ServerOptions{
-		Instructions: "Records double-entry transactions in the user's accounting app. " +
-			"There is intentionally no way to read balances or past transactions. " +
-			"Call list_accounts first to get account ids, then add_transaction.",
+		Instructions: "Records and looks up double-entry transactions in the user's accounting app. " +
+			"There is intentionally no way to read account balances. " +
+			"Call list_accounts first to get account ids. Before add_transaction, " +
+			"list_transactions can show how similar transactions were recorded and catch duplicates.",
 	})
 
 	no := false
@@ -170,6 +225,12 @@ func main() {
 		Description: "List the user's accounts (id, name, type, normal side). Balances are not available.",
 		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no},
 	}, listAccounts)
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "list_transactions",
+		Description: "List the user's most recent transactions, newest first, at most 100. " +
+			"All filters are optional and combine with AND.",
+		Annotations: &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no},
+	}, listTransactions)
 	mcp.AddTool(server, &mcp.Tool{
 		Name: "add_transaction",
 		Description: "Record one double-entry transaction: debit one account and credit another for the same amount. " +
