@@ -220,3 +220,50 @@ func GetAccountsByUserID(ctx context.Context, userID int) ([]models.Account, err
 	}
 	return accounts, nil
 }
+
+// TransactionFilter narrows QueryTransactions. Zero values mean "no filter".
+type TransactionFilter struct {
+	DateFrom  string // inclusive, YYYY-MM-DD
+	DateTo    string // inclusive, YYYY-MM-DD
+	AccountID int    // matches either the debit or the credit side
+}
+
+// QueryTransactions returns the user's transactions matching f, newest first.
+// Encrypted fields are returned as-is; filtering on them is the caller's job.
+func QueryTransactions(ctx context.Context, userID int, f TransactionFilter) ([]models.Transaction, error) {
+	rows, err := Pool.Query(ctx, `
+		SELECT t.id, t.transaction_date,
+		       t.debit_account_id, da.name,
+		       t.credit_account_id, ca.name,
+		       t.description_ct, t.description_iv,
+		       t.amount_ct, t.amount_iv
+		FROM transactions t
+		JOIN accounts da ON da.id = t.debit_account_id
+		JOIN accounts ca ON ca.id = t.credit_account_id
+		WHERE t.owner_id = $1
+		  AND ($2 = '' OR t.transaction_date >= $2::date)
+		  AND ($3 = '' OR t.transaction_date <= $3::date)
+		  AND ($4 = 0 OR t.debit_account_id = $4 OR t.credit_account_id = $4)
+		ORDER BY t.transaction_date DESC, t.id DESC
+	`, userID, f.DateFrom, f.DateTo, f.AccountID)
+	if err != nil {
+		return nil, fmt.Errorf("query transactions: %w", err)
+	}
+	defer rows.Close()
+
+	var txs []models.Transaction
+	for rows.Next() {
+		var t models.Transaction
+		if err := rows.Scan(
+			&t.ID, &t.TransactionDate,
+			&t.DebitAccountID, &t.DebitAccount,
+			&t.CreditAccountID, &t.CreditAccount,
+			&t.DescriptionCT, &t.DescriptionIV,
+			&t.AmountCT, &t.AmountIV,
+		); err != nil {
+			return nil, fmt.Errorf("scan transaction: %w", err)
+		}
+		txs = append(txs, t)
+	}
+	return txs, rows.Err()
+}
