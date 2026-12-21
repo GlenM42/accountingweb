@@ -1,0 +1,81 @@
+{{define "content"}}
+<div class="page-header">
+  <h4 class="page-title">Cash Calculator</h4>
+</div>
+<p class="text-muted mb-4">
+  Enter how many of each bill you have. The total is calculated in your browser; nothing is sent or saved.
+</p>
+
+<div class="row">
+  <div class="col-lg-8">
+    <div class="card">
+      <div class="card-body">
+        <table class="table table-sm align-middle mb-0" id="cashTable">
+          <thead>
+            <tr>
+              <th>Bill</th>
+              <th style="width: 9rem;">Count</th>
+              <th class="text-end">Subtotal</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td>$100</td><td><input type="number" class="form-control form-control-sm cash-count" data-cents="10000" min="0" step="1" inputmode="numeric" autocomplete="off" placeholder="0" aria-label="Number of $100 bills" /></td><td class="text-end cash-subtotal">$0.00</td></tr>
+            <tr><td>$50</td><td><input type="number" class="form-control form-control-sm cash-count" data-cents="5000" min="0" step="1" inputmode="numeric" autocomplete="off" placeholder="0" aria-label="Number of $50 bills" /></td><td class="text-end cash-subtotal">$0.00</td></tr>
+            <tr><td>$20</td><td><input type="number" class="form-control form-control-sm cash-count" data-cents="2000" min="0" step="1" inputmode="numeric" autocomplete="off" placeholder="0" aria-label="Number of $20 bills" /></td><td class="text-end cash-subtotal">$0.00</td></tr>
+            <tr><td>$10</td><td><input type="number" class="form-control form-control-sm cash-count" data-cents="1000" min="0" step="1" inputmode="numeric" autocomplete="off" placeholder="0" aria-label="Number of $10 bills" /></td><td class="text-end cash-subtotal">$0.00</td></tr>
+            <tr><td>$5</td><td><input type="number" class="form-control form-control-sm cash-count" data-cents="500" min="0" step="1" inputmode="numeric" autocomplete="off" placeholder="0" aria-label="Number of $5 bills" /></td><td class="text-end cash-subtotal">$0.00</td></tr>
+            <tr><td>$2</td><td><input type="number" class="form-control form-control-sm cash-count" data-cents="200" min="0" step="1" inputmode="numeric" autocomplete="off" placeholder="0" aria-label="Number of $2 bills" /></td><td class="text-end cash-subtotal">$0.00</td></tr>
+            <tr><td>$1</td><td><input type="number" class="form-control form-control-sm cash-count" data-cents="100" min="0" step="1" inputmode="numeric" autocomplete="off" placeholder="0" aria-label="Number of $1 bills" /></td><td class="text-end cash-subtotal">$0.00</td></tr>
+
+          </tbody>
+          <tfoot>
+            <tr class="fs-5">
+              <th>Total</th>
+              <th></th>
+              <th class="text-end" id="cashTotal" aria-live="polite">$0.00</th>
+            </tr>
+          </tfoot>
+        </table>
+        <div class="d-flex justify-content-end mt-3">
+          <button type="button" class="btn btn-sm btn-outline-secondary" id="cashReset">
+            <i class="fas fa-undo me-1"></i> Clear
+          </button>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+  (function () {
+    // All math is in integer cents so totals never show float rounding errors.
+    var inputs = document.querySelectorAll(".cash-count");
+    var totalEl = document.getElementById("cashTotal");
+    var money = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+
+    function count(input) {
+      // Whole, non-negative counts only; anything else is flagged and counted as 0.
+      var valid = input.value === "" || /^[0-9]+$/.test(input.value);
+      input.classList.toggle("is-invalid", !valid);
+      return valid && input.value !== "" ? parseInt(input.value, 10) : 0;
+    }
+
+    function recalc() {
+      var total = 0;
+      inputs.forEach(function (input) {
+        var sub = count(input) * Number(input.dataset.cents);
+        input.closest("tr").querySelector(".cash-subtotal").textContent = money.format(sub / 100);
+        total += sub;
+      });
+      totalEl.textContent = money.format(total / 100);
+    }
+
+    inputs.forEach(function (input) { input.addEventListener("input", recalc); });
+    document.getElementById("cashReset").addEventListener("click", function () {
+      inputs.forEach(function (input) { input.value = ""; });
+      recalc();
+      inputs[0].focus();
+    });
+  })();
+</script>
+{{end}}

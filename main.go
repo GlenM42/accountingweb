@@ -47,6 +47,7 @@ func main() {
 		r.Get("/new_transaction", handlers.NewTransactionGet)
 		r.Post("/new_transaction", handlers.NewTransactionPost)
 		r.Get("/income_statement", handlers.IncomeStatementGet)
+		r.Get("/cash_calculator", handlers.CashCalculatorGet)
 	})
 
 	log.Println("Listening on http://localhost:8080")
